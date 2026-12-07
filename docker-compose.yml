@@ -1,0 +1,19 @@
+services:
+  ministack:
+    image: ministackorg/ministack:latest
+    container_name: argotest-ministack
+    ports:
+      - "4566:4566"
+    environment:
+      MINISTACK_REGION: us-east-1
+      MINISTACK_ACCOUNT_ID: "000000000000"
+      PERSIST_STATE: "1"
+      STATE_DIR: /data/state
+      S3_PERSIST: "1"
+      S3_DATA_DIR: /data/s3
+    volumes:
+      - ministack-data:/data
+    restart: unless-stopped
+
+volumes:
+  ministack-data:

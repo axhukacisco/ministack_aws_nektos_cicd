@@ -1,0 +1,244 @@
+name: Terraform - MiniStack Infrastructure
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One workflow at a time: the S3 backend lockfile is disabled for this local lab.
+concurrency:
+  group: terraform-ministack-infrastructure
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: "true"
+  MINISTACK_ENDPOINT: http://localhost:4566
+  TF_STATE_BUCKET: argotest-terraform-state
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  validate:
+    name: Format and validate Terraform
+    runs-on: self-hosted
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Terraform format
+        working-directory: ./infra
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init (without backend)
+        working-directory: ./infra
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform validate
+        working-directory: ./infra
+        run: terraform validate
+
+  prepare:
+    name: Start MiniStack and prepare Terraform state
+    runs-on: self-hosted
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Start MiniStack with Docker Compose
+        run: docker compose up -d ministack
+
+      - name: Wait for MiniStack and create state bucket
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ready=false
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error \
+              "${MINISTACK_ENDPOINT}/_ministack/health" >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$ready" != true ]; then
+            echo "MiniStack did not become healthy in 60 seconds."
+            docker compose logs ministack
+            exit 1
+          fi
+
+          aws --endpoint-url="${MINISTACK_ENDPOINT}" \
+            s3api head-bucket --bucket "${TF_STATE_BUCKET}" \
+            >/dev/null 2>&1 || \
+          aws --endpoint-url="${MINISTACK_ENDPOINT}" \
+            s3api create-bucket --bucket "${TF_STATE_BUCKET}"
+
+  plan:
+    name: Plan ${{ matrix.environment }}
+    if: github.event_name == 'pull_request'
+    needs: [validate, prepare]
+    runs-on: self-hosted
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: test
+            vpc_cidr: 10.1.0.0/16
+            subnet_cidr: 10.1.1.0/24
+          - environment: dev
+            vpc_cidr: 10.2.0.0/16
+            subnet_cidr: 10.2.1.0/24
+          - environment: prod
+            vpc_cidr: 10.3.0.0/16
+            subnet_cidr: 10.3.1.0/24
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Terraform init
+        working-directory: ./infra
+        run: terraform init -input=false -reconfigure
+
+      - name: Select or create workspace
+        working-directory: ./infra
+        env:
+          TF_ENV: ${{ matrix.environment }}
+        run: |
+          terraform workspace select "$TF_ENV" || \
+            terraform workspace new "$TF_ENV"
+
+      - name: Terraform plan
+        working-directory: ./infra
+        env:
+          TF_ENV: ${{ matrix.environment }}
+          TF_VPC_CIDR: ${{ matrix.vpc_cidr }}
+          TF_SUBNET_CIDR: ${{ matrix.subnet_cidr }}
+          TF_AMI_ID: ${{ vars.MINISTACK_AMI_ID || 'ami-00000001' }}
+        run: |
+          terraform plan -input=false \
+            -var="env=${TF_ENV}" \
+            -var="vpc_cidr=${TF_VPC_CIDR}" \
+            -var="subnet_cidr=${TF_SUBNET_CIDR}" \
+            -var="ami_id=${TF_AMI_ID}"
+
+  apply-test:
+    name: Apply TEST
+    if: github.event_name == 'push'
+    needs: [validate, prepare]
+    runs-on: self-hosted
+    environment: test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Terraform init
+        working-directory: ./infra
+        run: terraform init -input=false -reconfigure
+
+      - name: Select or create TEST workspace
+        working-directory: ./infra
+        run: |
+          terraform workspace select test || terraform workspace new test
+
+      - name: Apply TEST
+        working-directory: ./infra
+        env:
+          TF_AMI_ID: ${{ vars.MINISTACK_AMI_ID || 'ami-00000001' }}
+        run: |
+          terraform apply -input=false -auto-approve \
+            -var="env=test" \
+            -var="vpc_cidr=10.1.0.0/16" \
+            -var="subnet_cidr=10.1.1.0/24" \
+            -var="ami_id=${TF_AMI_ID}"
+
+  apply-dev:
+    name: Apply DEV
+    if: github.event_name == 'push'
+    needs: apply-test
+    runs-on: self-hosted
+    environment: dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Terraform init
+        working-directory: ./infra
+        run: terraform init -input=false -reconfigure
+
+      - name: Select or create DEV workspace
+        working-directory: ./infra
+        run: |
+          terraform workspace select dev || terraform workspace new dev
+
+      - name: Apply DEV
+        working-directory: ./infra
+        env:
+          TF_AMI_ID: ${{ vars.MINISTACK_AMI_ID || 'ami-00000001' }}
+        run: |
+          terraform apply -input=false -auto-approve \
+            -var="env=dev" \
+            -var="vpc_cidr=10.2.0.0/16" \
+            -var="subnet_cidr=10.2.1.0/24" \
+            -var="ami_id=${TF_AMI_ID}"
+
+  apply-prod:
+    name: Apply PROD
+    if: github.event_name == 'push'
+    needs: apply-dev
+    runs-on: self-hosted
+    environment: prod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Terraform init
+        working-directory: ./infra
+        run: terraform init -input=false -reconfigure
+
+      - name: Select or create PROD workspace
+        working-directory: ./infra
+        run: |
+          terraform workspace select prod || terraform workspace new prod
+
+      - name: Apply PROD
+        working-directory: ./infra
+        env:
+          TF_AMI_ID: ${{ vars.MINISTACK_AMI_ID || 'ami-00000001' }}
+        run: |
+          terraform apply -input=false -auto-approve \
+            -var="env=prod" \
+            -var="vpc_cidr=10.3.0.0/16" \
+            -var="subnet_cidr=10.3.1.0/24" \
+            -var="ami_id=${TF_AMI_ID}"

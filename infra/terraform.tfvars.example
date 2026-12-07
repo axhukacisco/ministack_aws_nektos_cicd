@@ -1,0 +1,11 @@
+# Example values for a local manual TEST deployment.
+# Copy to terraform.tfvars only if you want to use these defaults locally.
+env         = "test"
+aws_region  = "us-east-1"
+vpc_cidr    = "10.1.0.0/16"
+subnet_cidr = "10.1.1.0/24"
+ami_id      = "ami-00000001"
+instance_type = "t3.micro"
+
+# Restrict SSH. Change only when you have a reason to allow another source.
+ssh_ingress_cidr = "127.0.0.1/32"

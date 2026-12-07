@@ -1,0 +1,23 @@
+# Terraform working directory and local state
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+*.tfplan
+crash.log
+crash.*.log
+
+# Local variable files can contain environment-specific values
+*.tfvars
+!*.tfvars.example
+*.tfvars.json
+
+# Terraform CLI configuration
+.terraformrc
+terraform.rc
+
+# macOS
+.DS_Store
+
+# Local emulator data (the included Compose setup uses a named Docker volume)
+.ministack/
