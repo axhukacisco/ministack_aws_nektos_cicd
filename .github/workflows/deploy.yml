@@ -20,7 +20,7 @@ env:
   AWS_DEFAULT_REGION: us-east-1
   AWS_EC2_METADATA_DISABLED: "true"
   MINISTACK_ENDPOINT: http://localhost:4566
-  TF_STATE_BUCKET: argotest-terraform-state
+  TF_STATE_BUCKET: deploy-terraform-state
   TF_IN_AUTOMATION: "true"
 
 jobs:
@@ -58,8 +58,8 @@ jobs:
       - name: Start MiniStack
         shell: bash
         run: |
-          docker rm -f argotest-ministack 2>/dev/null || true
-          docker run -d --name argotest-ministack -p 4566:4566 ministackorg/ministack
+         
+          docker run -d --name deploy-ministack -p 4566:4566 ministackorg/ministack
 
       - name: Wait for MiniStack and create state bucket
         shell: bash
@@ -78,7 +78,7 @@ jobs:
 
           if [ "$ready" != true ]; then
             echo "MiniStack did not become healthy in 60 seconds."
-            docker logs argotest-ministack
+            docker logs deploy-ministack
             exit 1
           fi
 
@@ -245,13 +245,3 @@ jobs:
             -var="vpc_cidr=10.3.0.0/16" \
             -var="subnet_cidr=10.3.1.0/24" \
             -var="ami_id=${TF_AMI_ID}"
-
-  cleanup:
-    name: Stop and remove MiniStack
-    if: always()
-    needs: [plan, apply-prod]
-    runs-on: self-hosted
-    steps:
-      - name: Remove MiniStack container
-        shell: bash
-        run: docker rm -f argotest-ministack 2>/dev/null || true

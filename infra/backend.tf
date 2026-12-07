@@ -10,7 +10,7 @@
 
 terraform {
   backend "s3" {
-    bucket = "argotest-terraform-state"
+    bucket = "deploy-terraform-state"
     key    = "infra/terraform.tfstate"
     region = "us-east-1"
 
