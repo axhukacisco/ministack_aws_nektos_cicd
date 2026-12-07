@@ -55,8 +55,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Start MiniStack with Docker Compose
-        run: docker compose up -d ministack
+      - name: Start MiniStack
+        shell: bash
+        run: |
+          docker rm -f argotest-ministack 2>/dev/null || true
+          docker run -d --name argotest-ministack -p 4566:4566 ministackorg/ministack
 
       - name: Wait for MiniStack and create state bucket
         shell: bash
@@ -75,7 +78,7 @@ jobs:
 
           if [ "$ready" != true ]; then
             echo "MiniStack did not become healthy in 60 seconds."
-            docker compose logs ministack
+            docker logs argotest-ministack
             exit 1
           fi
 
@@ -242,3 +245,13 @@ jobs:
             -var="vpc_cidr=10.3.0.0/16" \
             -var="subnet_cidr=10.3.1.0/24" \
             -var="ami_id=${TF_AMI_ID}"
+
+  cleanup:
+    name: Stop and remove MiniStack
+    if: always()
+    needs: [plan, apply-prod]
+    runs-on: self-hosted
+    steps:
+      - name: Remove MiniStack container
+        shell: bash
+        run: docker rm -f argotest-ministack 2>/dev/null || true
