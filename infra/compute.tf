@@ -15,3 +15,5 @@ resource "aws_instance" "vm" {
     Name = "${local.name_prefix}-vm"
   })
 }
+
+
